@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -168,25 +170,40 @@ def eval_js(browser: str, js_code: str, tab_spec: str | None = None, timeout: fl
 
     if b == "safari":
         tab_ref = f"tab {target[1]} of window {target[0]}" if target else "current tab of front window"
-        script = f"""
-        on run argv
-          set jsCode to item 1 of argv
-          tell application "{app}"
-            return do JavaScript jsCode in {tab_ref}
-          end tell
-        end run
-        """
+        exec_line = f"return do JavaScript jsCode in {tab_ref}"
     else:
         tab_ref = f"tab {target[1]} of window {target[0]}" if target else "active tab of front window"
+        exec_line = f"return execute {tab_ref} javascript jsCode"
+
+    # Avoid macOS ARG_MAX limits for large payloads (e.g. base64 file attachments).
+    tmp_path: str | None = None
+    try:
+        if len(js_code.encode("utf-8")) > 65536:
+            fd, tmp_path = tempfile.mkstemp(prefix="autopen-", suffix=".js")
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(js_code)
+            script = f"""
+            on run argv
+              set jsCode to read (POSIX file (item 1 of argv)) as «class utf8»
+              tell application "{app}"
+                {exec_line}
+              end tell
+            end run
+            """
+            return _run_osascript(script, [tmp_path], timeout=timeout)
+
         script = f"""
         on run argv
           set jsCode to item 1 of argv
           tell application "{app}"
-            return execute {tab_ref} javascript jsCode
+            {exec_line}
           end tell
         end run
         """
-    try:
         return _run_osascript(script, [js_code], timeout=timeout)
     except BrowserError as exc:
         msg = str(exc)
@@ -198,11 +215,17 @@ def eval_js(browser: str, js_code: str, tab_spec: str | None = None, timeout: fl
             )
             raise BrowserError(f"{msg}\nEnable JS from Apple Events ({hint}).") from exc
         raise
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def ensure_injected(browser: str, tab_spec: str | None = None) -> None:
     """Inject dom.js into the target tab if not already present."""
-    present = eval_js(browser, "window.__autopen && window.__autopen.version === 1 ? '1' : '0'", tab_spec)
+    present = eval_js(browser, "window.__autopen && window.__autopen.version === 3 ? '1' : '0'", tab_spec)
     if present.strip() == "1":
         return
     dom_js = DOM_JS_PATH.read_text(encoding="utf-8")

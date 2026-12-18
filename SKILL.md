@@ -47,6 +47,7 @@ Drive live Safari and Brave tabs via `autopen` (no extensions or separate browse
 | `autopen scan [-b safari\|brave] [-t TAB]` | Inspect fields and buttons without retrieval |
 | `autopen plan [-b ...] [-t TAB]` | Scan + tiered retrieval (canonical, exact, FTS5 + multilingual semantic) |
 | `autopen fill [--auto] [--json '{...}'] [--next]` | Single-shot batch fill with validation and retry |
+| `autopen attach <fN\|auto> <file...>` | Attach local file(s) to a `<input type="file">` via `DataTransfer` |
 | `autopen click <b0\|--next\|--prev\|--submit>` | Click a button and return the resulting step's scan |
 | `autopen capture [--dry-run]` | Save filled non-sensitive fields from the page to the store |
 | `autopen remember --label "..." --answer "..."` | Store an arbitrary Q&A entry directly |

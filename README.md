@@ -19,6 +19,7 @@ Fill matched fields in one batch, step through multi-page forms, search past ans
 ```bash
 autopen fill --auto                      # batch-fill with validation and retry
 autopen fill --json '{"f4": "Paris"}'    # fill specific fields by scan id
+autopen attach auto receipt.pdf          # attach local file(s) to a file input
 autopen click --next                     # click Next and scan the next step
 autopen capture                          # save filled answers to the local store
 autopen search "date de naissance"       # hybrid lexical + semantic lookup

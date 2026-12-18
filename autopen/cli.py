@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import mimetypes
 import sys
 import time
 from pathlib import Path
@@ -184,6 +186,50 @@ def cmd_fill(args: argparse.Namespace) -> int:
     return _out(result)
 
 
+MAX_ATTACH_BYTES = 25 * 1024 * 1024
+
+
+def _encode_files(paths: list[str]) -> dict[str, Any]:
+    encoded = []
+    for raw in paths:
+        p = Path(raw).expanduser().resolve()
+        if not p.is_file():
+            raise br.BrowserError(f"File not found: {raw}")
+        size = p.stat().st_size
+        if size > MAX_ATTACH_BYTES:
+            raise br.BrowserError(f"File too large ({size} bytes > {MAX_ATTACH_BYTES}): {p.name}")
+        mime, _ = mimetypes.guess_type(p.name)
+        encoded.append(
+            {
+                "name": p.name,
+                "mime": mime or "application/octet-stream",
+                "b64": base64.b64encode(p.read_bytes()).decode("ascii"),
+            }
+        )
+    return {"__autopen_files__": encoded}
+
+
+def cmd_attach(args: argparse.Namespace) -> int:
+    b = br.detect_browser(args.browser)
+    snap = br.call_dom_sync(b, "window.__autopen.scan(false)", args.tab)
+    target_id = args.field_id
+    if target_id == "auto":
+        file_fields = [f for f in snap["fields"] if f.get("type") == "file"]
+        if not file_fields:
+            raise br.BrowserError("No file input found on the page.")
+        target_id = file_fields[0]["id"]
+
+    payload = {target_id: _encode_files(args.files)}
+    result = br.call_dom_async(
+        b,
+        f"window.__autopen.fillBatch({json.dumps(payload)}, 1)",
+        args.tab,
+        timeout=25.0,
+    )
+    result["browser"] = b
+    return _out(result)
+
+
 def cmd_click(args: argparse.Namespace) -> int:
     b = br.detect_browser(args.browser)
     target = args.target
@@ -340,6 +386,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_fill.add_argument("--submit", action="store_true", help="Click Submit if all fields succeed (requires --confirm-submit)")
     p_fill.add_argument("--confirm-submit", action="store_true", help="Explicitly confirm pressing a submit button")
     p_fill.set_defaults(func=cmd_fill)
+
+    p_attach = sub.add_parser("attach", help="Attach one or more local files to a file input (field id or 'auto')")
+    _add_browser_args(p_attach)
+    p_attach.add_argument("field_id", help="Target file input id (e.g. f0) or 'auto' for the first file input")
+    p_attach.add_argument("files", nargs="+", help="Local file path(s) to attach")
+    p_attach.set_defaults(func=cmd_attach)
 
     p_click = sub.add_parser("click", help="Click a form button (by id or --next/--prev/--submit)")
     _add_browser_args(p_click)

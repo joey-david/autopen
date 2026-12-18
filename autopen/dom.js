@@ -1,6 +1,6 @@
 /* In-page DOM scanner, batch filler, validator, and button driver for autopen. */
 (() => {
-  if (window.__autopen && window.__autopen.version === 1) return;
+  if (window.__autopen && window.__autopen.version === 3) return;
 
   const clean = (s) => (s || "").replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim();
   const norm = (s) =>
@@ -434,8 +434,10 @@
 
       if (el.tagName === "INPUT") {
         const t = (el.type || "text").toLowerCase();
-        if (["hidden", "submit", "button", "reset", "image"].includes(t)) continue;
-        if (!includeHidden && !isVisible(el)) continue;
+        if (t === "hidden" || t === "submit" || t === "button" || t === "reset" || t === "image") continue;
+        // File inputs are often visually hidden behind custom dropzone labels/buttons.
+        const fileVisible = t === "file" && el.parentElement && isVisible(el.parentElement);
+        if (!includeHidden && !isVisible(el) && !fileVisible) continue;
 
         if (t === "radio" && el.name) {
           if (!radioGroups.has(el.name)) radioGroups.set(el.name, []);
@@ -609,7 +611,23 @@
     if (rec.kind === "input" || rec.kind === "textarea") {
       const inputType = (el.type || "text").toLowerCase();
       if (inputType === "file") {
-        return { ok: false, error: "file inputs cannot be set programmatically" };
+        const spec = rawValue && typeof rawValue === "object" && Array.isArray(rawValue.__autopen_files__)
+          ? rawValue.__autopen_files__
+          : null;
+        if (!spec || !spec.length) {
+          return { ok: false, error: "use 'autopen attach <field_id> <file...>' for file inputs" };
+        }
+        const dt = new DataTransfer();
+        for (const item of spec) {
+          const bin = atob(item.b64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          dt.items.add(new File([bytes], item.name, { type: item.mime || "application/octet-stream" }));
+        }
+        el.files = dt.files;
+        dispatchInputEvents(el);
+        const names = Array.from(el.files || []).map((f) => f.name).join(", ");
+        return { ok: (el.files && el.files.length === spec.length), actual: names };
       }
       let val = coerceDate(rawValue, inputType);
       if (retryPass) {
@@ -833,10 +851,14 @@
     }
 
     for (const [fid, wanted, rec, res] of toRetry) {
+      const safeWanted =
+        wanted && typeof wanted === "object" && Array.isArray(wanted.__autopen_files__)
+          ? wanted.__autopen_files__.map((f) => f.name)
+          : wanted;
       const failObj = {
         id: fid,
         label: getLabel(rec.el, rec.kind.includes("group") || rec.kind === "aria_listbox"),
-        wanted,
+        wanted: safeWanted,
         actual: res.actual ?? readRecordValue(rec),
         error: res.error || "failed to fill",
       };
@@ -929,7 +951,7 @@
   }
 
   window.__autopen = {
-    version: 1,
+    version: 3,
     scan,
     fillBatch,
     clickButton,
